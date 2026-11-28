@@ -126,6 +126,10 @@ Supported item syntax:
 - `alternate=true`
 - `disabled=true`
 - `trim=true|false`
+- `color=#rrggbb` (also `#rgb` and `#rrggbbaa`; named colors are not supported) to color the item text
+- `size=N` to set the font size of the item text
+- `width=N` on the first (panel title) line to set the popup width in pixels
+- `tooltip="..."` to show a hint when hovering the panel icon or a popup item (quote values that contain spaces)
 
 Notes:
 
