@@ -1097,14 +1097,17 @@ fn render_entry(
         .width(Length::Fill);
 
     if let Some(_expanded) = submenu_expanded {
-        return menu_button(content)
-            .padding([2, 0])
-            .on_press(Message::ToggleSubmenu {
-                plugin_index,
-                entry_index,
-                label: entry.text.clone(),
-            })
-            .into();
+        return with_entry_tooltip(
+            menu_button(content)
+                .padding([2, 0])
+                .on_press(Message::ToggleSubmenu {
+                    plugin_index,
+                    entry_index,
+                    label: entry.text.clone(),
+                })
+                .into(),
+            entry,
+        );
     }
 
     if entry.params.disabled {
