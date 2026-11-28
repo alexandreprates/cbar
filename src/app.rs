@@ -1141,7 +1141,8 @@ fn toggle_submenu(
             .take_while(|(_, candidate)| candidate.level > level)
             .map(|(index, _)| index)
             .collect::<HashSet<_>>();
-        expanded.retain(|(plugin, index, _)| *plugin != plugin_index || !descendants.contains(index));
+        expanded
+            .retain(|(plugin, index, _)| *plugin != plugin_index || !descendants.contains(index));
     } else {
         let ancestors = submenu_ancestors(entries, entry_index);
         expanded.retain(|(plugin, index, _)| *plugin != plugin_index || ancestors.contains(index));

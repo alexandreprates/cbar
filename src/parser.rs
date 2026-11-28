@@ -372,9 +372,14 @@ mod tests {
 
     #[test]
     fn parses_tooltip_param() {
-        let parsed = parse_plugin_output("12:00 | tooltip=\"panel hint\"\n---\nitem | tooltip='item hint'\nplain\nempty | tooltip=\n");
+        let parsed = parse_plugin_output(
+            "12:00 | tooltip=\"panel hint\"\n---\nitem | tooltip='item hint'\nplain\nempty | tooltip=\n",
+        );
         assert_eq!(parsed.title_params.tooltip.as_deref(), Some("panel hint"));
-        assert_eq!(parsed.menu_entries[0].params.tooltip.as_deref(), Some("item hint"));
+        assert_eq!(
+            parsed.menu_entries[0].params.tooltip.as_deref(),
+            Some("item hint")
+        );
         assert_eq!(parsed.menu_entries[1].params.tooltip, None);
         assert_eq!(parsed.menu_entries[2].params.tooltip, None);
     }
