@@ -315,6 +315,7 @@ impl cosmic::Application for CBarApplet {
                 match result {
                     Ok(plugins) => {
                         let count = plugins.len();
+                        self.reload_catalog_installations();
                         let installations_changed = reconcile_catalog_installations(
                             &mut self.catalog_installations,
                             &plugins,
@@ -362,6 +363,7 @@ impl cosmic::Application for CBarApplet {
                 match result {
                     Ok(result) => {
                         let plugin_name = result.install_name.clone();
+                        self.reload_catalog_installations();
                         self.catalog_installations
                             .plugins
                             .insert(result.plugin_id, result.installation);
@@ -424,6 +426,7 @@ impl cosmic::Application for CBarApplet {
                 match result {
                     Ok(result) => {
                         let plugin_name = result.install_name.clone();
+                        self.reload_catalog_installations();
                         self.catalog_installations
                             .plugins
                             .insert(result.plugin_id, result.installation);
@@ -474,6 +477,7 @@ impl cosmic::Application for CBarApplet {
                 match result {
                     Ok(result) => {
                         let plugin_name = result.install_name.clone();
+                        self.reload_catalog_installations();
                         self.catalog_installations.plugins.remove(&result.plugin_id);
                         let mut config_changed = false;
                         if let Some(enabled_plugins) = self.config.enabled_plugins.as_mut() {
@@ -904,6 +908,15 @@ impl CBarApplet {
             async move { save_config(config_path, config) },
             app_message(Message::ConfigSaved),
         )
+    }
+
+    // The installation registry is shared by every instance, so re-read it right before
+    // changing it; otherwise saving this instance's copy would undo what another one wrote.
+    fn reload_catalog_installations(&mut self) {
+        match load_catalog_installations(&self.catalog_installations_path) {
+            Ok(installations) => self.catalog_installations = installations,
+            Err(err) => tracing::warn!("keeping in-memory catalog installations: {err}"),
+        }
     }
 
     fn persist_catalog_installations(&self) -> Task<Message> {
