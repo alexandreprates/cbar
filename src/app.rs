@@ -1711,7 +1711,7 @@ fn external_refresh_subscription() -> Subscription<Message> {
     Subscription::run(|| {
         cosmic::iced::stream::channel(
             16,
-            |mut output: futures::channel::mpsc::Sender<Message>| async move {
+            |output: futures::channel::mpsc::Sender<Message>| async move {
                 use futures::SinkExt;
                 use tokio::io::AsyncBufReadExt;
                 use tokio::net::UnixListener;
@@ -1726,13 +1726,18 @@ fn external_refresh_subscription() -> Subscription<Message> {
                     let Ok((stream, _)) = listener.accept().await else {
                         continue;
                     };
-                    let reader = tokio::io::BufReader::new(stream);
-                    let mut lines = reader.lines();
-                    while let Ok(Some(line)) = lines.next_line().await {
-                        if output.send(Message::ExternalRefresh(line)).await.is_err() {
-                            return;
+                    // Serve each connection in its own task so a client that keeps its
+                    // connection open does not block the others.
+                    let mut output = output.clone();
+                    tokio::spawn(async move {
+                        let reader = tokio::io::BufReader::new(stream);
+                        let mut lines = reader.lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            if output.send(Message::ExternalRefresh(line)).await.is_err() {
+                                return;
+                            }
                         }
-                    }
+                    });
                 }
             },
         )
