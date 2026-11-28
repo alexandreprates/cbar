@@ -170,6 +170,18 @@ Missing env files are ignored. Lines starting with `#` are comments.
 
 Showcase and catalog plugins that expose configurable `CBAR_*` values include an `Edit cbar env` popup action. The action creates `~/.config/cbar/env` when needed and opens it with COSMIC's editor, falling back to the desktop opener when `cosmic-edit` is unavailable.
 
+## External Refresh
+
+Other processes can ask cbar to refresh a single plugin immediately, without waiting for its interval. Write the plugin file name, one per line, to the Unix socket `$XDG_RUNTIME_DIR/cbar.sock`:
+
+```bash
+echo "clock.1s.sh" | ncat --send-only -U "$XDG_RUNTIME_DIR/cbar.sock"
+```
+
+Names that do not match a loaded plugin are ignored.
+
+The socket is created when cbar starts and replaces a previous file at the same path, so only one cbar per `$XDG_RUNTIME_DIR` is reachable through it.
+
 ## Plugin Catalog
 
 The applet settings include a plugin catalog view backed by the public [cbar-plugins](https://github.com/alexandreprates/cbar-plugins) repository.
