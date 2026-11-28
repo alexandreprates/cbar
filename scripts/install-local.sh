@@ -27,7 +27,7 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
-cargo install --path "${repo_root}" --root "${prefix}" --force
+cargo install --locked --path "${repo_root}" --root "${prefix}" --force
 
 install -m 0644 \
   "${repo_root}/data/icons/scalable/apps/io.github.alexprates.CBar-symbolic.svg" \
