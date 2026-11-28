@@ -22,6 +22,7 @@ pub struct ItemParams {
     pub color: Option<String>,
     pub size: Option<u16>,
     pub width: Option<u16>,
+    pub tooltip: Option<String>,
     pub image: Option<EmbeddedImage>,
     pub params: Vec<String>,
 }
@@ -40,6 +41,7 @@ impl Default for ItemParams {
             color: None,
             size: None,
             width: None,
+            tooltip: None,
             image: None,
             params: Vec::new(),
         }
@@ -252,6 +254,7 @@ fn parse_params(line: &str) -> (String, ItemParams) {
             "trim" => params.trim = value == "true",
             "color" => params.color = Some(value),
             "size" => params.size = value.parse().ok().filter(|size| *size > 0),
+            "tooltip" => params.tooltip = Some(value).filter(|tooltip| !tooltip.is_empty()),
             "width" => params.width = value.parse().ok().filter(|width| *width > 0),
             "image" => params.image = decode_image_param(&value, false),
             "templateImage" => params.image = decode_image_param(&value, true),
@@ -365,6 +368,15 @@ mod tests {
         let parsed = parse_plugin_output("12:00 | size=16\n---\nitem | size=0\n");
         assert_eq!(parsed.title_params.size, Some(16));
         assert_eq!(parsed.menu_entries[0].params.size, None);
+    }
+
+    #[test]
+    fn parses_tooltip_param() {
+        let parsed = parse_plugin_output("12:00 | tooltip=\"panel hint\"\n---\nitem | tooltip='item hint'\nplain\nempty | tooltip=\n");
+        assert_eq!(parsed.title_params.tooltip.as_deref(), Some("panel hint"));
+        assert_eq!(parsed.menu_entries[0].params.tooltip.as_deref(), Some("item hint"));
+        assert_eq!(parsed.menu_entries[1].params.tooltip, None);
+        assert_eq!(parsed.menu_entries[2].params.tooltip, None);
     }
 
     #[test]
