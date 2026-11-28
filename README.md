@@ -176,6 +176,8 @@ echo "clock.1s.sh" | ncat --send-only -U "$XDG_RUNTIME_DIR/cbar.sock"
 
 Names that do not match a loaded plugin are ignored.
 
+The socket is created when cbar starts and replaces a previous file at the same path, so only one cbar per `$XDG_RUNTIME_DIR` is reachable through it (instances started with `--instance` use their own socket, see below).
+
 ## Multiple Panel Instances
 
 COSMIC starts one applet process per desktop entry, so a single cbar cannot be placed in the panel twice with different plugins. `scripts/install-instance.sh <name>` installs an extra desktop entry that launches `cbar --instance <name>`; add it to the panel like any other applet.
