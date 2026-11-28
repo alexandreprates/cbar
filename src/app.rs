@@ -68,7 +68,7 @@ struct CBarApplet {
     catalog_status: Option<String>,
     catalog_installations: CatalogInstallations,
     catalog_installations_path: PathBuf,
-    expanded_submenus: HashSet<(usize, String)>,
+    expanded_submenus: HashSet<SubmenuKey>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +119,7 @@ enum Message {
     },
     ToggleSubmenu {
         plugin_index: usize,
+        entry_index: usize,
         label: String,
     },
     EntryFinished(Result<bool, String>),
@@ -536,13 +537,17 @@ impl cosmic::Application for CBarApplet {
             },
             Message::ToggleSubmenu {
                 plugin_index,
+                entry_index,
                 label,
             } => {
-                let key = (plugin_index, label);
-                if !self.expanded_submenus.remove(&key) {
-                    self.expanded_submenus
-                        .retain(|(index, _)| *index != plugin_index);
-                    self.expanded_submenus.insert(key);
+                if let Some(plugin) = self.plugins.get(plugin_index) {
+                    toggle_submenu(
+                        &mut self.expanded_submenus,
+                        plugin.menu_entries(),
+                        plugin_index,
+                        entry_index,
+                        label,
+                    );
                 }
             }
             Message::RunEntry {
@@ -984,16 +989,67 @@ impl CBarApplet {
 const SUBMENU_ARROW_SIZE: u16 = 24;
 const EXPANDED_GROUP_TINT_ALPHA: f32 = 0.04;
 
+// Identified by position as well as label so that sibling entries sharing a label
+// expand independently.
+type SubmenuKey = (usize, usize, String);
+
 fn has_submenu(entries: &[MenuEntry], entry_index: usize) -> bool {
     let entry = &entries[entry_index];
     let has_action = entry.params.shell.is_some()
         || entry.params.href.is_some()
         || !entry.params.params.is_empty();
     !entry.separator
+        && !entry.params.disabled
         && !has_action
         && entries
             .get(entry_index + 1)
             .is_some_and(|next| !next.separator && next.level > entry.level)
+}
+
+fn submenu_ancestors(entries: &[MenuEntry], entry_index: usize) -> Vec<usize> {
+    let Some(entry) = entries.get(entry_index) else {
+        return Vec::new();
+    };
+    let mut level = entry.level;
+    let mut ancestors = Vec::new();
+    for index in (0..entry_index).rev() {
+        let candidate = &entries[index];
+        if !candidate.separator && candidate.level < level {
+            ancestors.push(index);
+            level = candidate.level;
+        }
+    }
+    ancestors
+}
+
+// Opening a submenu closes the other expanded branches of the same plugin but keeps its
+// ancestors open; closing one also forgets the expanded state of everything below it.
+fn toggle_submenu(
+    expanded: &mut HashSet<SubmenuKey>,
+    entries: &[MenuEntry],
+    plugin_index: usize,
+    entry_index: usize,
+    label: String,
+) {
+    let Some(entry) = entries.get(entry_index) else {
+        return;
+    };
+    let key = (plugin_index, entry_index, label);
+    if expanded.remove(&key) {
+        let level = entry.level;
+        let descendants = entries
+            .iter()
+            .enumerate()
+            .skip(entry_index + 1)
+            .take_while(|(_, candidate)| candidate.level > level)
+            .map(|(index, _)| index)
+            .collect::<HashSet<_>>();
+        expanded.retain(|(plugin, index, _)| *plugin != plugin_index || !descendants.contains(index));
+    } else {
+        let ancestors = submenu_ancestors(entries, entry_index);
+        expanded.retain(|(plugin, index, _)| *plugin != plugin_index || ancestors.contains(index));
+        expanded.insert(key);
+    }
 }
 
 fn render_entry(
@@ -1045,6 +1101,7 @@ fn render_entry(
             .padding([2, 0])
             .on_press(Message::ToggleSubmenu {
                 plugin_index,
+                entry_index,
                 label: entry.text.clone(),
             })
             .into();
@@ -1086,7 +1143,7 @@ fn push_plugin_menu<'a>(
     mut content: cosmic::widget::Column<'a, Message, cosmic::Theme>,
     plugin_index: usize,
     plugin: &'a PluginState,
-    expanded_submenus: &HashSet<(usize, String)>,
+    expanded_submenus: &HashSet<SubmenuKey>,
 ) -> cosmic::widget::Column<'a, Message, cosmic::Theme> {
     let mut has_intro = false;
 
@@ -1137,7 +1194,7 @@ fn push_plugin_menu<'a>(
         }
 
         let submenu_expanded = has_submenu(entries, entry_index)
-            .then(|| expanded_submenus.contains(&(plugin_index, entry.text.clone())));
+            .then(|| expanded_submenus.contains(&(plugin_index, entry_index, entry.text.clone())));
         match submenu_expanded {
             Some(false) => collapsed_level = Some(entry.level),
             Some(true) => open_group = Some((entry.level, Vec::new())),
@@ -1937,5 +1994,62 @@ mod submenu_tests {
     fn separator_is_never_a_submenu_parent() {
         let entries = vec![entry(0, true), entry(1, false)];
         assert!(!has_submenu(&entries, 0));
+    }
+
+    #[test]
+    fn disabled_parent_is_not_a_submenu() {
+        let mut parent = entry(0, false);
+        parent.params.disabled = true;
+        let entries = vec![parent, entry(1, false)];
+        assert!(!has_submenu(&entries, 0));
+    }
+
+    #[test]
+    fn opening_nested_submenu_keeps_ancestors_expanded() {
+        let entries = vec![entry(0, false), entry(1, false), entry(2, false)];
+        let mut expanded = HashSet::new();
+        toggle_submenu(&mut expanded, &entries, 0, 0, String::new());
+        toggle_submenu(&mut expanded, &entries, 0, 1, String::new());
+        assert!(expanded.contains(&(0, 0, String::new())));
+        assert!(expanded.contains(&(0, 1, String::new())));
+    }
+
+    #[test]
+    fn opening_a_sibling_closes_the_other_branch() {
+        let entries = vec![
+            entry(0, false),
+            entry(1, false),
+            entry(0, false),
+            entry(1, false),
+        ];
+        let mut expanded = HashSet::new();
+        toggle_submenu(&mut expanded, &entries, 0, 0, String::new());
+        toggle_submenu(&mut expanded, &entries, 0, 2, String::new());
+        assert_eq!(expanded.len(), 1);
+        assert!(expanded.contains(&(0, 2, String::new())));
+    }
+
+    #[test]
+    fn parents_with_the_same_label_expand_independently() {
+        let entries = vec![
+            entry(0, false),
+            entry(1, false),
+            entry(0, false),
+            entry(1, false),
+        ];
+        let mut expanded = HashSet::new();
+        toggle_submenu(&mut expanded, &entries, 0, 0, "same".to_owned());
+        assert!(expanded.contains(&(0, 0, "same".to_owned())));
+        assert!(!expanded.contains(&(0, 2, "same".to_owned())));
+    }
+
+    #[test]
+    fn closing_a_parent_forgets_expanded_descendants() {
+        let entries = vec![entry(0, false), entry(1, false), entry(2, false)];
+        let mut expanded = HashSet::new();
+        toggle_submenu(&mut expanded, &entries, 0, 0, String::new());
+        toggle_submenu(&mut expanded, &entries, 0, 1, String::new());
+        toggle_submenu(&mut expanded, &entries, 0, 0, String::new());
+        assert!(expanded.is_empty());
     }
 }
