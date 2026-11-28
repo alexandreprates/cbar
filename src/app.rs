@@ -1197,7 +1197,10 @@ fn push_plugin_menu<'a>(
             .then(|| expanded_submenus.contains(&(plugin_index, entry_index, entry.text.clone())));
         match submenu_expanded {
             Some(false) => collapsed_level = Some(entry.level),
-            Some(true) => open_group = Some((entry.level, Vec::new())),
+            // A group that is already open keeps collecting its nested submenus, so an
+            // expanded child does not replace (and drop) the parent's entries.
+            Some(true) if open_group.is_none() => open_group = Some((entry.level, Vec::new())),
+            Some(true) => {}
             None => {}
         }
 
