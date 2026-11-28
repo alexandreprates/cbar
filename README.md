@@ -116,7 +116,7 @@ Supported item syntax:
 
 - first line as panel title
 - `---` to separate panel output from popup items
-- `--` for submenu depth, rendered as indentation in the popup
+- `--` for submenu depth; an item with children toggles them open and closed when clicked, one submenu at a time per plugin
 - `href=...`
 - `shell=...` / `bash=...`
 - `param1=...`, `param2=...`, ...
@@ -134,7 +134,7 @@ Supported item syntax:
 Notes:
 
 - `alternate=true` is adapted for COSMIC by rendering an explicit `[alt]` entry in the popup. Modifier-key alternate entries do not map directly to this applet UI.
-- nested menu items are currently rendered as indented entries, not true nested popup submenus.
+- items that have children and no action of their own act as submenu toggles; if the parent has an action (`href`, `shell`, ...), its children are always shown instead.
 
 ## Inspiration
 
