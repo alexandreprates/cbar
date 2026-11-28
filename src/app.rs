@@ -7,7 +7,7 @@ use crate::catalog::{
 };
 use crate::config::{AppConfig, default_config_path, load_config, save_config};
 use crate::fl;
-use crate::parser::EmbeddedImage;
+use crate::parser::{EmbeddedImage, ItemParams, parse_hex_color};
 use crate::plugin::{PluginState, load_plugins, refresh_plugin_state, trigger_entry};
 use cosmic::app::{Core, Task};
 use cosmic::applet::menu_button;
@@ -92,6 +92,7 @@ enum Message {
         plugin: Box<PluginState>,
     },
     RefreshAll,
+    Surface(cosmic::surface::Action),
     TogglePluginSelection(String),
     OpenPluginCatalog,
     ReloadPluginCatalog,
@@ -252,6 +253,11 @@ impl cosmic::Application for CBarApplet {
                 if pending {
                     return self.request_refresh_for_index(index, force);
                 }
+            }
+            Message::Surface(action) => {
+                return cosmic::task::message(cosmic::Action::Cosmic(
+                    cosmic::app::Action::Surface(action),
+                ));
             }
             Message::RefreshAll => {
                 return self.spawn_due_refreshes(true);
@@ -606,7 +612,22 @@ impl cosmic::Application for CBarApplet {
                         .padding([0, plugin_padding])
                         .class(cosmic::theme::Button::AppletIcon);
 
-                buttons = buttons.push(widget::mouse_area(button).on_right_press(
+                let button_element: Element<'_, Message> =
+                    match plugin.last_output.title_params.tooltip.clone() {
+                        Some(tooltip) => self
+                            .core
+                            .applet
+                            .applet_tooltip(
+                                button,
+                                tooltip,
+                                self.popup.is_some(),
+                                Message::Surface,
+                                None,
+                            )
+                            .into(),
+                        None => button.into(),
+                    };
+                buttons = buttons.push(widget::mouse_area(button_element).on_right_press(
                     Message::TogglePopup {
                         plugin_index: Some(plugin_index),
                         popup_view: PopupView::Settings,
@@ -702,7 +723,10 @@ impl cosmic::Application for CBarApplet {
         }
 
         let (popup_width, popup_min_width) = match self.popup_view {
-            PopupView::PluginMenu => (PLUGIN_MENU_POPUP_WIDTH, PLUGIN_MENU_POPUP_MIN_WIDTH),
+            PopupView::PluginMenu => {
+                let width = self.plugin_popup_width(self.popup_plugin_index);
+                (width, PLUGIN_MENU_POPUP_MIN_WIDTH.min(width))
+            }
             PopupView::Settings | PopupView::Catalog => (MENU_POPUP_WIDTH, MENU_POPUP_MIN_WIDTH),
         };
 
@@ -732,6 +756,13 @@ impl cosmic::Application for CBarApplet {
 }
 
 impl CBarApplet {
+    fn plugin_popup_width(&self, plugin_index: Option<usize>) -> f32 {
+        plugin_index
+            .and_then(|index| self.plugins.get(index))
+            .and_then(|plugin| plugin.last_output.title_params.width)
+            .map_or(PLUGIN_MENU_POPUP_WIDTH, f32::from)
+    }
+
     fn open_popup_with_view(
         &mut self,
         plugin_index: Option<usize>,
@@ -751,9 +782,15 @@ impl CBarApplet {
             None,
         );
         let mut popup_settings = popup_settings;
+        let positioner_min_width = match popup_view {
+            PopupView::PluginMenu => {
+                MENU_POPUP_MIN_WIDTH.min(self.plugin_popup_width(plugin_index))
+            }
+            PopupView::Settings | PopupView::Catalog => MENU_POPUP_MIN_WIDTH,
+        };
         popup_settings.positioner.size_limits = Limits::NONE
             .min_height(1.0)
-            .min_width(MENU_POPUP_MIN_WIDTH)
+            .min_width(positioner_min_width)
             .max_width(POSITIONER_MAX_WIDTH)
             .max_height(POSITIONER_MAX_HEIGHT);
 
@@ -947,24 +984,42 @@ fn render_entry(
         entry_row = entry_row.push(image);
     }
 
-    entry_row = entry_row.push(text::body(label).width(Length::Fill));
+    entry_row = entry_row.push(styled_body(label, &entry.params).width(Length::Fill));
 
     let content = widget::container(entry_row)
         .padding([0, 0, 0, left_padding])
         .width(Length::Fill);
 
     if entry.params.disabled {
-        return content.into();
+        return with_entry_tooltip(content.into(), entry);
     }
 
-    menu_button(content)
-        .padding([2, 0])
-        .on_press(Message::RunEntry {
-            plugin_index,
-            entry_index,
-            alternate: is_alternate,
-        })
-        .into()
+    with_entry_tooltip(
+        menu_button(content)
+            .padding([2, 0])
+            .on_press(Message::RunEntry {
+                plugin_index,
+                entry_index,
+                alternate: is_alternate,
+            })
+            .into(),
+        entry,
+    )
+}
+
+fn with_entry_tooltip(
+    row_element: Element<'static, Message>,
+    entry: &crate::parser::MenuEntry,
+) -> Element<'static, Message> {
+    match entry.params.tooltip.clone() {
+        Some(tooltip) => widget::tooltip(
+            row_element,
+            text::body(tooltip),
+            widget::tooltip::Position::Bottom,
+        )
+        .into(),
+        None => row_element,
+    }
 }
 
 fn push_plugin_menu<'a>(
@@ -1075,10 +1130,23 @@ fn plugin_panel_content(plugin: &PluginState) -> Element<'_, Message> {
     }
 
     if plugin.last_error.is_none() && !label.is_empty() {
-        content = content.push(text::body(label));
+        content = content.push(styled_body(label, &plugin.last_output.title_params));
     }
 
     content.into()
+}
+
+fn styled_body(label: String, params: &ItemParams) -> widget::Text<'static, cosmic::Theme> {
+    let body = match params.size {
+        Some(size) => text::body(label).size(size),
+        None => text::body(label),
+    };
+    match params.color.as_deref().and_then(parse_hex_color) {
+        Some([r, g, b, a]) => body.class(cosmic::theme::Text::Color(
+            cosmic::iced::Color::from_rgba8(r, g, b, f32::from(a) / 255.0),
+        )),
+        None => body,
+    }
 }
 
 fn cbar_panel_icon_content() -> Element<'static, Message> {

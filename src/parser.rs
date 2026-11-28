@@ -20,6 +20,9 @@ pub struct ItemParams {
     pub disabled: bool,
     pub trim: bool,
     pub color: Option<String>,
+    pub size: Option<u16>,
+    pub width: Option<u16>,
+    pub tooltip: Option<String>,
     pub image: Option<EmbeddedImage>,
     pub params: Vec<String>,
 }
@@ -36,6 +39,9 @@ impl Default for ItemParams {
             disabled: false,
             trim: true,
             color: None,
+            size: None,
+            width: None,
+            tooltip: None,
             image: None,
             params: Vec::new(),
         }
@@ -205,6 +211,26 @@ fn parse_separator(line: &str) -> (&str, bool) {
     }
 }
 
+pub fn parse_hex_color(value: &str) -> Option<[u8; 4]> {
+    let hex = value.trim().strip_prefix('#')?;
+    if !hex.is_ascii() {
+        return None;
+    }
+    let channel = |range: std::ops::Range<usize>| u8::from_str_radix(&hex[range], 16).ok();
+    let short_channel = |index: usize| channel(index..index + 1).map(|value| value * 17);
+    match hex.len() {
+        3 => Some([short_channel(0)?, short_channel(1)?, short_channel(2)?, 255]),
+        6 => Some([channel(0..2)?, channel(2..4)?, channel(4..6)?, 255]),
+        8 => Some([
+            channel(0..2)?,
+            channel(2..4)?,
+            channel(4..6)?,
+            channel(6..8)?,
+        ]),
+        _ => None,
+    }
+}
+
 fn parse_params(line: &str) -> (String, ItemParams) {
     let Some(pipe_index) = line.find('|') else {
         return (line.to_owned(), ItemParams::default());
@@ -227,6 +253,9 @@ fn parse_params(line: &str) -> (String, ItemParams) {
             "disabled" => params.disabled = value == "true",
             "trim" => params.trim = value == "true",
             "color" => params.color = Some(value),
+            "size" => params.size = value.parse().ok().filter(|size| *size > 0),
+            "tooltip" => params.tooltip = Some(value).filter(|tooltip| !tooltip.is_empty()),
+            "width" => params.width = value.parse().ok().filter(|width| *width > 0),
             "image" => params.image = decode_image_param(&value, false),
             "templateImage" => params.image = decode_image_param(&value, true),
             _ if key.starts_with("param") => {
@@ -332,7 +361,41 @@ fn normalize_menu_entries(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_plugin_output, parse_refresh_interval};
+    use super::{parse_hex_color, parse_plugin_output, parse_refresh_interval};
+
+    #[test]
+    fn parses_size_param() {
+        let parsed = parse_plugin_output("12:00 | size=16\n---\nitem | size=0\n");
+        assert_eq!(parsed.title_params.size, Some(16));
+        assert_eq!(parsed.menu_entries[0].params.size, None);
+    }
+
+    #[test]
+    fn parses_tooltip_param() {
+        let parsed = parse_plugin_output("12:00 | tooltip=\"panel hint\"\n---\nitem | tooltip='item hint'\nplain\nempty | tooltip=\n");
+        assert_eq!(parsed.title_params.tooltip.as_deref(), Some("panel hint"));
+        assert_eq!(parsed.menu_entries[0].params.tooltip.as_deref(), Some("item hint"));
+        assert_eq!(parsed.menu_entries[1].params.tooltip, None);
+        assert_eq!(parsed.menu_entries[2].params.tooltip, None);
+    }
+
+    #[test]
+    fn parses_width_param() {
+        let parsed = parse_plugin_output("12:00 | width=360\n---\nitem | width=0\n");
+        assert_eq!(parsed.title_params.width, Some(360));
+        assert_eq!(parsed.menu_entries[0].params.width, None);
+    }
+
+    #[test]
+    fn parses_hex_colors() {
+        assert_eq!(parse_hex_color("#fff"), Some([255, 255, 255, 255]));
+        assert_eq!(parse_hex_color("#102030"), Some([16, 32, 48, 255]));
+        assert_eq!(parse_hex_color("#10203040"), Some([16, 32, 48, 64]));
+        assert_eq!(parse_hex_color("red"), None);
+        assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(parse_hex_color("#ggg"), None);
+    }
+
     use std::time::Duration;
 
     #[test]
