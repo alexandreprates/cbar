@@ -947,7 +947,7 @@ fn render_entry(
         entry_row = entry_row.push(image);
     }
 
-    entry_row = entry_row.push(colored_body(label, &entry.params).width(Length::Fill));
+    entry_row = entry_row.push(styled_body(label, &entry.params).width(Length::Fill));
 
     let content = widget::container(entry_row)
         .padding([0, 0, 0, left_padding])
@@ -1075,14 +1075,17 @@ fn plugin_panel_content(plugin: &PluginState) -> Element<'_, Message> {
     }
 
     if plugin.last_error.is_none() && !label.is_empty() {
-        content = content.push(colored_body(label, &plugin.last_output.title_params));
+        content = content.push(styled_body(label, &plugin.last_output.title_params));
     }
 
     content.into()
 }
 
-fn colored_body(label: String, params: &ItemParams) -> widget::Text<'static, cosmic::Theme> {
-    let body = text::body(label);
+fn styled_body(label: String, params: &ItemParams) -> widget::Text<'static, cosmic::Theme> {
+    let body = match params.size {
+        Some(size) => text::body(label).size(size),
+        None => text::body(label),
+    };
     match params.color.as_deref().and_then(parse_hex_color) {
         Some([r, g, b, a]) => body.class(cosmic::theme::Text::Color(
             cosmic::iced::Color::from_rgba8(r, g, b, f32::from(a) / 255.0),
