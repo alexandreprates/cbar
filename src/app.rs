@@ -1002,8 +1002,10 @@ fn has_submenu(entries: &[MenuEntry], entry_index: usize) -> bool {
         && !entry.params.disabled
         && !has_action
         && entries
-            .get(entry_index + 1)
-            .is_some_and(|next| !next.separator && next.level > entry.level)
+            .iter()
+            .skip(entry_index + 1)
+            .take_while(|next| next.level > entry.level)
+            .any(|next| !next.separator)
 }
 
 fn submenu_ancestors(entries: &[MenuEntry], entry_index: usize) -> Vec<usize> {
@@ -2057,5 +2059,17 @@ mod submenu_tests {
         toggle_submenu(&mut expanded, &entries, 0, 1, String::new());
         toggle_submenu(&mut expanded, &entries, 0, 0, String::new());
         assert!(expanded.is_empty());
+    }
+
+    #[test]
+    fn parent_whose_first_child_is_a_separator_has_submenu() {
+        let entries = vec![entry(0, false), entry(1, true), entry(1, false)];
+        assert!(has_submenu(&entries, 0));
+    }
+
+    #[test]
+    fn parent_with_only_nested_separators_has_no_submenu() {
+        let entries = vec![entry(0, false), entry(1, true), entry(0, false)];
+        assert!(!has_submenu(&entries, 0));
     }
 }
