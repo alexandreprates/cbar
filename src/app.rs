@@ -92,6 +92,7 @@ enum Message {
         plugin: Box<PluginState>,
     },
     RefreshAll,
+    ExternalRefresh(String),
     TogglePluginSelection(String),
     OpenPluginCatalog,
     ReloadPluginCatalog,
@@ -255,6 +256,11 @@ impl cosmic::Application for CBarApplet {
             }
             Message::RefreshAll => {
                 return self.spawn_due_refreshes(true);
+            }
+            Message::ExternalRefresh(plugin_name) => {
+                if let Some(index) = self.plugins.iter().position(|p| p.name == plugin_name) {
+                    return self.request_refresh_for_index(index, true);
+                }
             }
             Message::TogglePluginSelection(plugin_name) => {
                 let enabled = self.toggle_plugin_selection(&plugin_name);
@@ -723,6 +729,7 @@ impl cosmic::Application for CBarApplet {
         Subscription::batch(vec![
             time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             rectangle_tracker_subscription(0).map(|event| Message::Rectangle(event.1)),
+            external_refresh_subscription(),
         ])
     }
 
@@ -1690,5 +1697,44 @@ fn image_element(image: &EmbeddedImage, size: u16) -> Option<Element<'static, Me
             .width(Length::Fixed(f32::from(size)))
             .height(Length::Fixed(f32::from(size)))
             .into(),
+    })
+}
+
+fn external_refresh_socket_path() -> String {
+    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_owned());
+    format!("{dir}/cbar.sock")
+}
+
+// Lets external processes ask for an immediate refresh of one plugin by writing its file
+// name (one per line) to a Unix socket. Regular interval polling keeps running regardless.
+fn external_refresh_subscription() -> Subscription<Message> {
+    Subscription::run(|| {
+        cosmic::iced::stream::channel(
+            16,
+            |mut output: futures::channel::mpsc::Sender<Message>| async move {
+                use futures::SinkExt;
+                use tokio::io::AsyncBufReadExt;
+                use tokio::net::UnixListener;
+
+                let socket_path = external_refresh_socket_path();
+                let _ = std::fs::remove_file(&socket_path);
+                let Ok(listener) = UnixListener::bind(&socket_path) else {
+                    return;
+                };
+
+                loop {
+                    let Ok((stream, _)) = listener.accept().await else {
+                        continue;
+                    };
+                    let reader = tokio::io::BufReader::new(stream);
+                    let mut lines = reader.lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        if output.send(Message::ExternalRefresh(line)).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            },
+        )
     })
 }
