@@ -5,7 +5,9 @@ use crate::catalog::{
     load_catalog_installations, reconcile_catalog_installations, remove_catalog_plugin,
     save_catalog_installations, update_catalog_plugin,
 };
-use crate::config::{AppConfig, default_config_path, load_config, save_config};
+use crate::config::{
+    AppConfig, default_config_path, instance_config_path, load_config, save_config,
+};
 use crate::fl;
 use crate::parser::EmbeddedImage;
 use crate::plugin::{PluginState, load_plugins, refresh_plugin_state, trigger_entry};
@@ -23,7 +25,7 @@ use cosmic::widget::{
 };
 use cosmic::{Element, widget};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
@@ -41,8 +43,11 @@ const POSITIONER_MAX_WIDTH: f32 = 760.0;
 const POSITIONER_MAX_HEIGHT: f32 = 1080.0;
 static AUTOSIZE_MAIN_ID: LazyLock<Id> = LazyLock::new(|| Id::new("autosize-main"));
 
-pub fn run() -> cosmic::iced::Result {
-    cosmic::applet::run::<CBarApplet>(())
+static INSTANCE_NAME: OnceLock<Option<String>> = OnceLock::new();
+
+pub fn run(instance: Option<String>) -> cosmic::iced::Result {
+    let _ = INSTANCE_NAME.set(instance.clone());
+    cosmic::applet::run::<CBarApplet>(instance)
 }
 
 struct CBarApplet {
@@ -120,14 +125,21 @@ enum Message {
 
 impl cosmic::Application for CBarApplet {
     type Executor = cosmic::SingleThreadExecutor;
-    type Flags = ();
+    type Flags = Option<String>;
     type Message = Message;
     const APP_ID: &'static str = APP_ID;
 
-    fn init(core: Core, _flags: Self::Flags) -> (Self, Task<Self::Message>) {
+    fn init(core: Core, instance: Self::Flags) -> (Self, Task<Self::Message>) {
         let plugin_dir = default_plugin_dir();
-        let config_path = default_config_path();
-        let config = load_config(&config_path).unwrap_or_default();
+        let config_path = match instance.as_deref() {
+            Some(name) => instance_config_path(name),
+            None => default_config_path(),
+        };
+        let config = if instance.is_some() && !config_path.exists() {
+            AppConfig::without_plugins()
+        } else {
+            load_config(&config_path).unwrap_or_default()
+        };
         let catalog_installations_path = default_catalog_installations_path();
         let catalog_installations =
             load_catalog_installations(&catalog_installations_path).unwrap_or_default();
@@ -1701,8 +1713,12 @@ fn image_element(image: &EmbeddedImage, size: u16) -> Option<Element<'static, Me
 }
 
 fn external_refresh_socket_path() -> String {
+    let file_name = match INSTANCE_NAME.get().and_then(Option::as_deref) {
+        Some(instance) => format!("cbar-{instance}.sock"),
+        None => "cbar.sock".to_owned(),
+    };
     let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_owned());
-    format!("{dir}/cbar.sock")
+    format!("{dir}/{file_name}")
 }
 
 // Lets external processes ask for an immediate refresh of one plugin by writing its file
