@@ -551,14 +551,19 @@ impl cosmic::Application for CBarApplet {
                     // compositor when a window already exists behind other windows.
                     if let Some(tx) = &self.activation_tx {
                         let request_id = format!("cbar-entry-{}", self.activation_request_seq);
-                        self.activation_request_seq += 1;
-                        self.pending_activation
-                            .push((request_id.clone(), plugin, chosen_entry));
-                        let _ = tx.send(TokenRequest {
-                            app_id: APP_ID.to_string(),
-                            exec: request_id,
-                        });
-                        return Task::none();
+                        let sent = tx
+                            .send(TokenRequest {
+                                app_id: APP_ID.to_string(),
+                                exec: request_id.clone(),
+                            })
+                            .is_ok();
+                        if sent {
+                            self.activation_request_seq += 1;
+                            self.pending_activation
+                                .push((request_id, plugin, chosen_entry));
+                            return Task::none();
+                        }
+                        self.activation_tx = None;
                     }
 
                     return Task::perform(
@@ -580,6 +585,15 @@ impl cosmic::Application for CBarApplet {
                 }
                 TokenUpdate::Finished => {
                     self.activation_tx = None;
+                    // No token will arrive for requests that are still waiting; run them
+                    // without one instead of dropping the click.
+                    let pending = std::mem::take(&mut self.pending_activation);
+                    return Task::batch(pending.into_iter().map(|(_, plugin, entry)| {
+                        Task::perform(
+                            async move { trigger_entry(&plugin, &entry, None).await },
+                            app_message(Message::EntryFinished),
+                        )
+                    }));
                 }
                 TokenUpdate::ActivationToken { token, exec } => {
                     if let Some(pos) = self
