@@ -7,10 +7,14 @@ use crate::catalog::{
 };
 use crate::config::{AppConfig, default_config_path, load_config, save_config};
 use crate::fl;
-use crate::parser::EmbeddedImage;
+use crate::parser::{EmbeddedImage, MenuEntry};
 use crate::plugin::{PluginState, load_plugins, refresh_plugin_state, trigger_entry};
 use cosmic::app::{Core, Task};
 use cosmic::applet::menu_button;
+use cosmic::applet::token::subscription::{
+    TokenRequest, TokenUpdate, activation_token_subscription,
+};
+use cosmic::cctk::sctk::reexports::calloop;
 use cosmic::iced::platform_specific::shell::commands::popup::{destroy_popup, get_popup};
 use cosmic::iced::time;
 use cosmic::iced::widget::{Image, column, container, row, scrollable, svg};
@@ -67,6 +71,9 @@ struct CBarApplet {
     catalog_status: Option<String>,
     catalog_installations: CatalogInstallations,
     catalog_installations_path: PathBuf,
+    activation_tx: Option<calloop::channel::Sender<TokenRequest>>,
+    activation_request_seq: u64,
+    pending_activation: Vec<(String, PluginState, MenuEntry)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +122,7 @@ enum Message {
         alternate: bool,
     },
     EntryFinished(Result<bool, String>),
+    ActivationToken(TokenUpdate),
 }
 
 impl cosmic::Application for CBarApplet {
@@ -154,6 +162,9 @@ impl cosmic::Application for CBarApplet {
                 catalog_status: None,
                 catalog_installations,
                 catalog_installations_path,
+                activation_tx: None,
+                activation_request_seq: 0,
+                pending_activation: Vec::new(),
             },
             Task::perform(
                 load_plugins(plugin_dir),
@@ -534,8 +545,24 @@ impl cosmic::Application for CBarApplet {
                     } else {
                         entry
                     };
+
+                    // Request an xdg-activation token before running the entry. GUI apps
+                    // started without one (e.g. cosmic-settings) are not raised by the
+                    // compositor when a window already exists behind other windows.
+                    if let Some(tx) = &self.activation_tx {
+                        let request_id = format!("cbar-entry-{}", self.activation_request_seq);
+                        self.activation_request_seq += 1;
+                        self.pending_activation
+                            .push((request_id.clone(), plugin, chosen_entry));
+                        let _ = tx.send(TokenRequest {
+                            app_id: APP_ID.to_string(),
+                            exec: request_id,
+                        });
+                        return Task::none();
+                    }
+
                     return Task::perform(
-                        async move { trigger_entry(&plugin, &chosen_entry).await },
+                        async move { trigger_entry(&plugin, &chosen_entry, None).await },
                         app_message(Message::EntryFinished),
                     );
                 }
@@ -545,6 +572,27 @@ impl cosmic::Application for CBarApplet {
                 Ok(false) => {}
                 Err(err) => {
                     self.status = err;
+                }
+            },
+            Message::ActivationToken(update) => match update {
+                TokenUpdate::Init(tx) => {
+                    self.activation_tx = Some(tx);
+                }
+                TokenUpdate::Finished => {
+                    self.activation_tx = None;
+                }
+                TokenUpdate::ActivationToken { token, exec } => {
+                    if let Some(pos) = self
+                        .pending_activation
+                        .iter()
+                        .position(|(id, _, _)| *id == exec)
+                    {
+                        let (_, plugin, entry) = self.pending_activation.remove(pos);
+                        return Task::perform(
+                            async move { trigger_entry(&plugin, &entry, token).await },
+                            app_message(Message::EntryFinished),
+                        );
+                    }
                 }
             },
         }
@@ -723,6 +771,7 @@ impl cosmic::Application for CBarApplet {
         Subscription::batch(vec![
             time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             rectangle_tracker_subscription(0).map(|event| Message::Rectangle(event.1)),
+            activation_token_subscription(0).map(Message::ActivationToken),
         ])
     }
 
