@@ -37,6 +37,15 @@
   </developer>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.5.0" date="2026-11-28">
+      <description>
+        <p>Added rendering of the color, size, width and tooltip item parameters.</p>
+        <p>Items with children are now shown as click-to-toggle submenus.</p>
+        <p>Added immediate plugin refresh from external processes through a Unix socket.</p>
+        <p>Actions launched from menu entries now receive an xdg-activation token so their windows are raised.</p>
+        <p>Added the --instance option to run several independent cbar applets in the panel.</p>
+      </description>
+    </release>
     <release version="1.4.5" date="2026-11-16">
       <description>
         <p>Registered catalog plugin environment variables as commented placeholders while preserving existing values.</p>
