@@ -223,6 +223,18 @@ impl cosmic::Application for CBarApplet {
                         return destroy_popup(popup);
                     }
                 }
+                
+                if popup_view == PopupView::PluginMenu
+                    && plugin_index
+                        .and_then(|i| self.plugins.get(i))
+                        .is_some_and(|p| {
+                            p.menu_entries().is_empty()
+                                && p.cycle_items().len() <= 1
+                                && p.last_error.is_none()
+                        })
+                {
+                    return Task::none();
+                }
 
                 return self.open_popup_with_view(plugin_index, popup_view);
             }
